@@ -35,11 +35,11 @@ dialog input,dialog select,dialog textarea{width:100%}
 .fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));border-radius:30px;padding:13px 20px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 </style></head><body>
 <header><div class="bar"><h1>Job List</h1>
-<button id="data">Backup</button><button id="theme" title="Theme">◐</button></div>
+<button id="data">Backup</button><button id="out" style="display:none">Sign out</button><button id="theme" title="Theme">◐</button></div>
 <div class="filters">
 <input id="q" placeholder="Search…">
 <select id="fs"></select><select id="fp"></select><select id="fa"></select><select id="fo"></select><select id="so"></select>
-</div></header>
+</div><div id="conn" class="m" style="display:none;max-width:960px;margin:8px auto 0;padding:6px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card)"></div></header>
 <main><div class="sum" id="sum"></div><div id="list"></div></main>
 <button class="p fab" id="add">+ New job</button>
 
@@ -62,19 +62,28 @@ dialog input,dialog select,dialog textarea{width:100%}
 </form></dialog>
 
 <dialog id="dd"><b>Backup / restore</b>
-<p class="m">Jobs are saved in this browser on this device only. Copy a backup to move jobs to another device, or copy as CSV for Excel.</p>
+<p class="m">Jobs are shared with everyone who has access to this page. Copy a backup as JSON to keep a safe copy, or as CSV for Excel. Restore adds the jobs in the backup to the list.</p>
 <textarea id="dta" rows="9" style="width:100%"></textarea>
 <div class="row"><button id="bj">Show JSON</button><button id="bc">Show CSV</button><button id="bcp">Copy</button><button id="br">Restore from JSON</button><button id="bx" class="p">Close</button></div></dialog>
 
+<dialog id="lg"><b>Sign in</b><p class="m">Use the email and password you were given.</p>
+<label>Email</label><input id="le" type="email" autocomplete="username"><label>Password</label><input id="lp" type="password" autocomplete="current-password">
+<p id="lerr" class="m" style="color:var(--hi)"></p><div class="row"><button class="p" id="li">Sign in</button></div></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <script>
 const PRI=["High","Medium","Low"],ST=["Pending","In Progress","On Hold","Completed","Cancelled / Not Relevant"],
 REC=["None","Daily","Weekly","Monthly","Quarterly","Annually"],
 SUG={owner:["RVM","Thomas","Swathy"],asg:["Prem","Thomas","Roshith"],area:["Personal","Official","Stark BLR","Stark TRV","Stark World","WBP"],
 cat:["Renewal","Follow-up","Birthday","Meeting","Document Expiry","Statement","Bill","Travel"]};
 const $=id=>document.getElementById(id);
-let T=[],cur=null,KEY="joblist.v1";
-try{T=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){T=[]}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(T))}catch(e){}};
+const SUPABASE_URL="https://cjvvpufnermgiwlruuxs.supabase.co",SUPABASE_KEY="sb_publishable_gRwtJ9YGk-qFzXIorAPoxg_CA1DkMEi";
+const SB=(window.supabase&&SUPABASE_URL.startsWith("https://"))?supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+let T=[],cur=null,COL=!!SB;
+const status=m=>{const c=$("conn");c.textContent=m;c.style.display=m?"":"none"};
+const why=e=>"Could not save: "+((e&&e.message)||"unknown error");
+async function put(t){const r=await SB.from("jobs").upsert({id:t.id,data:t,updated_at:new Date().toISOString()});if(r.error)status(why(r.error))}
+async function rm(t){const r=await SB.from("jobs").delete().eq("id",t.id);if(r.error)status(why(r.error))}
+async function load(){const r=await SB.from("jobs").select("id,data");if(r.error){status("Could not load: "+r.error.message);return}status("");T=r.data.map(x=>Object.assign({},x.data,{id:x.id}));refs();render()}
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 const today=()=>iso(new Date());
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -127,16 +136,17 @@ function commit(){
  const v={desc:$("desc").value.trim(),owner:$("owner").value.trim(),asg:$("asg").value.trim(),pri:$("pri").value,status:$("st").value,area:$("area").value.trim(),cat:$("cat").value.trim(),fu:$("fu").value,due:$("due").value,rec:$("rec").value,notes:$("notes").value.trim()};
  if(!v.desc){$("desc").focus();return}
  const wasDone=cur&&cur.status==="Completed";
- if(cur)Object.assign(cur,v);else T.push(Object.assign({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),cr:new Date().toISOString()},v));
+ const touched=[];
+ if(cur){Object.assign(cur,v);touched.push(cur)}else{const n=Object.assign({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),cr:new Date().toISOString()},v);T.push(n);touched.push(n)}
  if(v.status==="Completed"&&!wasDone&&v.rec!=="None"&&(v.fu||v.due)&&confirm(`Create the next ${v.rec.toLowerCase()} occurrence of this job?`)){
-  T.push(Object.assign({},v,{id:Date.now().toString(36)+"n",cr:new Date().toISOString(),status:"Pending",fu:v.fu?nextDate(v.fu,v.rec):"",due:v.due?nextDate(v.due,v.rec):"",notes:""}));
+  const n2=Object.assign({},v,{id:Date.now().toString(36)+"n",cr:new Date().toISOString(),status:"Pending",fu:v.fu?nextDate(v.fu,v.rec):"",due:v.due?nextDate(v.due,v.rec):"",notes:""});T.push(n2);touched.push(n2);
  }
- save();$("dlg").close();render();
+ $("dlg").close();render();touched.forEach(put);
 }
 $("add").onclick=()=>openForm();
 $("list").onclick=e=>{const c=e.target.closest(".card");if(c)openForm(c.dataset.id)};
 $("sv").onclick=commit;$("cx").onclick=()=>$("dlg").close();
-$("del").onclick=()=>{if(cur&&confirm("Delete this job permanently? (To keep a record, set it to Cancelled instead.)")){T=T.filter(t=>t!==cur);save();$("dlg").close();render()}};
+$("del").onclick=()=>{if(cur&&confirm("Delete this job permanently? (To keep a record, set it to Cancelled instead.)")){const c=cur;T=T.filter(t=>t!==c);$("dlg").close();render();rm(c)}};
 ["q","fs","fp","fa","fo","so"].forEach(i=>$(i).addEventListener("input",render));
 $("theme").onclick=()=>{const r=document.documentElement,d=r.dataset.theme==="dark"||(!r.dataset.theme&&matchMedia("(prefers-color-scheme:dark)").matches);r.dataset.theme=d?"light":"dark"};
 $("data").onclick=()=>{$("dta").value="";$("dd").showModal()};$("bx").onclick=()=>$("dd").close();
@@ -145,6 +155,16 @@ $("bc").onclick=()=>{const h=["Date Created","Owner","Priority","Recurrence","Wo
  const q=s=>'"'+String(s||"").replace(/"/g,'""')+'"';
  $("dta").value=[h.map(q).join(",")].concat(T.map(t=>[t.cr.slice(0,10),t.owner,t.pri,t.rec,t.area,t.cat,t.desc,t.asg,t.fu,t.due,t.status,t.notes].map(q).join(","))).join("\n")};
 $("bcp").onclick=()=>{$("dta").select();try{navigator.clipboard.writeText($("dta").value)}catch(e){document.execCommand("copy")}};
-$("br").onclick=()=>{try{const a=JSON.parse($("dta").value);if(!Array.isArray(a))throw 0;if(confirm(`Replace all current jobs with ${a.length} from this backup?`)){T=a;save();refs();render();$("dd").close()}}catch(e){alert("Paste a JSON backup into the box first.")}};
+$("br").onclick=()=>{try{const a=JSON.parse($("dta").value);if(!Array.isArray(a))throw 0;if(confirm(`Add ${a.length} jobs from this backup to the list?`)){a.forEach(t=>{if(!t.id)t.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6)});if(!COL)T=a;refs();render();$("dd").close();a.forEach(put)}}catch(e){alert("Paste a JSON backup into the box first.")}};
 setup();render();
+(async()=>{
+ if(!SB){status("Not set up yet: put your Supabase URL and key at the top of the script.");return}
+ let on=false;
+ const start=async()=>{if(on)return;on=true;$("lg").close();$("out").style.display="";await load();SB.channel("jobs").on("postgres_changes",{event:"*",schema:"public",table:"jobs"},load).subscribe()};
+ $("lg").addEventListener("cancel",e=>e.preventDefault());
+ $("li").onclick=async()=>{$("lerr").textContent="";const r=await SB.auth.signInWithPassword({email:$("le").value.trim(),password:$("lp").value});if(r.error)$("lerr").textContent=r.error.message;else start()};
+ $("out").onclick=async()=>{await SB.auth.signOut();location.reload()};
+ const g=await SB.auth.getSession();
+ if(g.data&&g.data.session)start();else $("lg").showModal();
+})();
 </script></body></html>
